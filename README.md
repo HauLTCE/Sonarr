@@ -145,4 +145,4 @@ If `Sonarr` inspired your own bot architecture or you want to help keep the next
 
 ## License
 
-Recommended GitHub license: **[MIT License](LICENSE)** — free to use, modify, and integrate in personal or community projects.
+Sonarr is released under the **[MIT License](LICENSE)**
