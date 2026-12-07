@@ -1,162 +1,148 @@
 # Sonarr
 
-Sonarr is a Discord bot built for one community. It holds a conversation in a consistent
-personality, plays music in voice channels, tracks activity levels, and gives moderators
-the usual tools. It is written in C# on .NET 10.
+[![.NET](https://img.shields.io/badge/.NET-10.0-512BD4)](Directory.Build.props)
+[![Language](https://img.shields.io/badge/C%23-.NET%2010-239120)](Sonarr.slnx)
+[![Tests](https://img.shields.io/badge/tests-1%2C340%20automated-brightgreen)](tests/)
+[![License: MIT](https://img.shields.io/github/license/HauLTCE/Sonarr)](LICENSE)
 
-## The unusual part: nothing it says is written by an AI
+Sonarr is a Discord bot built for one community. It holds a conversation in a consistent personality, plays music in voice channels, tracks activity levels, and gives moderators the usual tools. It is written in C# on .NET 10.
 
-Every single line Sonarr sends was typed out by a person ahead of time and stored in a file.
-There are about 3,800 of these lines. When you say something to it, the bot works out which
-situation you are in and picks one of the lines written for that situation. It never invents
-a sentence.
+Every single line Sonarr sends was typed out by a person ahead of time and stored in YAML files under `persona/`—roughly 3,800 authored lines. A small local embedding model converts incoming messages into vectors so "I'm knackered" finds the same authored reply as "I'm exhausted" and long-term recall matches by meaning rather than exact keywords. The model reads; it never writes. That keeps the personality from drifting, costs nothing per message, and runs comfortably on a modest four-core machine with 8 GB of RAM and no GPU.
 
-This is a deliberate design choice, not a shortcut, and it buys three things:
+| Capability | What it covers |
+| --- | --- |
+| **Chat** | Mention it and it replies in character, tracks its own mood, remembers facts about you between conversations, recalls older episodes, and adapts to how much history you share. |
+| **Music** | Lavalink-backed player with queue, playlists, audio filters, now-playing, per-server stats, and recovery when dragged between voice channels mid-song. |
+| **Levels** | Experience points for chatting with anti-spam cooldowns, streaks, role rewards, and leaderboards. |
+| **Moderation** | Warn, mute, kick, and ban with a searchable case log, restart-safe temporary bans, bulk message purge, audit trail, permission pre-flight checks, and private moderator threads. |
+| **Utility** | Reminders, birthdays, events with RSVP, scheduled messages, quote board, and milestones. |
+| **Privacy** | One command shows everything stored about you, exports it, or deletes it. The bot does not log what people say—only counts, timestamps, and its own replies—enforced by a database-column test. |
 
-- **The personality cannot drift.** A bot that generates its replies says something slightly
-  different every week as its model changes. This one says exactly what somebody decided it
-  should say, and a test suite fails the build if a code change alters any of those replies.
-- **It costs nothing to run.** No per-message API bill, no rate limits, no outage somewhere
-  else taking the bot down with it.
-- **It runs on modest hardware.** No GPU, and no need for a machine with modern vector
-  instructions — the whole thing is comfortable on a low-power four-core box with 8 GB of RAM.
+Across those areas, Sonarr ships **98 slash commands** (86 distinct names) in **28 command modules**. Discord is the only user-facing entry point: there is no website or web API, enforced by an architecture test.
 
-### So where is the AI, then?
+## Get started
 
-There is machine learning in here, but only for *understanding* what you said — never for
-deciding what to say back.
-
-A small language model converts a sentence into a list of numbers that represents its
-meaning. Sentences that mean similar things end up with similar numbers. That is what lets
-"I'm knackered" find the same authored reply as "I'm exhausted", even though the bot was
-never shown the word "knackered". The same trick powers long-term recall: it can find
-something you mentioned three months ago because the meaning matches, not because you used
-the same words.
-
-The model reads. It never writes. Every word that reaches Discord came out of a file a human
-wrote.
-
-## What it can do
-
-| | |
-|---|---|
-| **Chat** | Mention it and it replies in character. It tracks its own mood, remembers facts about you between conversations, recalls things you said long ago, and treats you differently depending on how much history you two have. |
-| **Music** | A full player backed by Lavalink: queue, playlists, audio filters, now-playing, per-server stats. It copes with being dragged between voice channels mid-song. |
-| **Levels** | Experience points for chatting, with anti-spam cooldowns, streaks, role rewards and leaderboards. |
-| **Moderation** | Warn, mute, kick and ban with a searchable case log; temporary bans that survive a restart; bulk message purge; an audit trail; a permission pre-flight check; and private moderator threads. |
-| **Utility** | Reminders, birthdays, events with RSVP, messages scheduled far into the future, a quote board, milestones. |
-| **Privacy** | One command shows you everything stored about you, exports it, or deletes it. The bot does not log what people say — only counts and timestamps — and a test inspects every column in the database to prove it. |
-
-That comes to 98 slash commands (86 distinct names, since groups reuse words like `list` and
-`set`) across 28 command modules. Discord is the only way in: there is no website and no web
-API, and an architecture test fails the build if anyone adds one.
-
-## How the code is arranged
-
-It is one program. When it runs, that single process talks to Discord, holds the
-conversations, plays the music and runs the scheduled jobs. Alongside it run four supporting
-services in Docker containers: PostgreSQL (the database, with a `pgvector` extension for the
-meaning-matching described above), Redis (a short-lived cache), Lavalink (the audio engine)
-and a small helper for YouTube playback.
-
-The source is split into layers so that the interesting parts can be tested without needing
-a Discord account or a database:
-
-```
-src/Sonarr.Domain          the vocabulary: what a user, a case, an episode is
-src/Sonarr.Elaine          the chat engine — pure logic, no Discord, no database, no network
-src/Sonarr.Application     what each feature actually does
-src/Sonarr.Infrastructure  the plumbing: database, cache, the meaning model, audio
-src/Sonarr.Bot             the program itself: Discord commands and background jobs
-src/Sonarr.Iris            a command-line tool for whoever runs the server
-src/Sonarr.Migrator        a one-off importer from the bot's previous life
-persona/                   the authored replies, as YAML files
-tests/                     1,340 automated tests
-deploy/                    everything needed to put it on a server
-```
-
-Two rules are enforced by tests rather than by good intentions. Dependencies only ever point
-one direction — the Discord layer may call the feature layer, never the reverse. And
-`Sonarr.Elaine`, the chat engine, is allowed to reference nothing but the standard library, so
-it cannot even accidentally reach a database or the network. That is why the entire
-personality can be tested in about two seconds with no server running anywhere.
-
-**A note on the names.** The bot is called Sonarr and that is the only name a user ever sees.
-Internally the chat engine is called Elaine and the command-line tool is called Iris. If you
-read the source and wonder who they are, that is the answer — they are parts, not products.
-
-## Trying it yourself
-
-You need the .NET 10 SDK, Docker, and a Discord bot token from the
-[Discord developer portal](https://discord.com/developers/applications).
+You need the **.NET 10 SDK**, **Docker**, and a bot token from the [Discord Developer Portal](https://discord.com/developers/applications).
 
 ```sh
-cp .env.example .env          # then fill it in — see below
-docker compose up -d          # starts PostgreSQL and Redis, on your machine only
-sh scripts/fetch-model.sh     # downloads the meaning model (~90 MB, one time)
+git clone https://github.com/HauLTCE/Sonarr.git
+cd Sonarr
+
+cp .env.example .env          # fill in the six required values below
+docker compose up -d          # starts PostgreSQL (pgvector) and Redis on localhost only
+sh scripts/fetch-model.sh     # downloads the local embedding model (~90 MB, optional)
 dotnet run --project src/Sonarr.Bot
 ```
 
-Six values in `.env` have to be filled in, and the bot refuses to start without them rather
-than failing confusingly later on:
+Six values in `.env` are required at startup (the bot validates all configuration up front rather than failing mid-run):
 
-| | |
-|---|---|
-| `DISCORD_TOKEN` | from the developer portal above |
-| `PG_CONNECTION` and `POSTGRES_PASSWORD` | the database; keep the password identical in both |
-| `LAVALINK_PASSWORD` and `LAVALINK_URI` | the audio engine — required even for a run with no music, because the bot checks its configuration all at once at startup |
-| `ADMIN_USER_IDS` | your own Discord user ID. This is who may change settings that apply to every server, so an empty list means nobody can |
+| Key | Purpose |
+| --- | --- |
+| `DISCORD_TOKEN` | Bot token from the Discord Developer Portal. |
+| `PG_CONNECTION` & `POSTGRES_PASSWORD` | PostgreSQL connection string and password (keep the password identical in both). |
+| `LAVALINK_PASSWORD` & `LAVALINK_URI` | Lavalink audio engine credentials and URI (validated at startup even without music). |
+| `ADMIN_USER_IDS` | Comma-separated Discord user IDs allowed to change global settings. |
 
-`.env.example` lists every key with a comment explaining what it is for. To find your Discord
-user ID: turn on Developer Mode in Discord's settings under Advanced, then right-click your
-own name and choose Copy User ID.
+Notes for local development:
 
-Two things about the commands above. The database and cache are deliberately reachable only
-from your own machine and never from the network. And the model download is optional — skip
-it and the bot still runs, but it will only recognise phrasings somebody anticipated, losing
-the "I'm knackered" trick described above.
+- Set `DISCORD_DEV_GUILD_ID` to your test server ID so slash commands register immediately instead of waiting for global propagation.
+- `docker compose up -d` starts PostgreSQL and Redis only (bound to localhost) to keep first-time setup light; the full production stack with Lavalink lives in `deploy/`.
+- Skipping `scripts/fetch-model.sh` still lets the bot run, falling back to exact/anticipated phrasings without semantic matching.
 
-`docker compose up -d` starts the database and cache only, not the audio engine, so music will
-not work in a plain development run. That is intentional: it keeps first-time setup to two
-containers. The full set of services for a real server lives in `deploy/`.
-
-Set `DISCORD_DEV_GUILD_ID` to your own test server. Commands then appear immediately instead
-of taking up to an hour to propagate across Discord.
+Run the full automated test suite (no Discord token or database required for core logic):
 
 ```sh
-dotnet test                   # all 1,340 tests; takes a few seconds
+dotnet test
 ```
 
-Nothing secret is in this repository. `.env` holds the bot token and the database passwords
-and is excluded from Git; `.env.example` lists the same keys with the values left blank.
+## What's new
 
-## Health checks that repair rather than complain
+- **Panacea (`sonarr health`):** A 10-check operator doctor that inspects disk space, `.env` keys, PostgreSQL, pending schema migrations, Redis, Lavalink, the persona files, the embedding model, nightly backups, and the bot's systemd unit—remediating safe failures automatically or running read-only with `--check`.
+- **Five new Iris CLI verbs:** Added `logs`, `backups`, `persona`, `episodes`, and `health` alongside `stats`, `chat`, `set`, `get`, and `guilds`, plus host-install fallback paths (`/opt/sonarr/persona` and embedding model fallback).
+- **Complete persona routing:** Routed the remaining orphan reply pools (topic, social, games, coverage, disruptive, user-behaviour judgement, and wrong-name intents), added families, opening insults, and tier-guarded knowledge, and closed the routing ratchet.
 
-There is a command-line tool for whoever runs the server. Its most useful command runs ten
-checks — disk space, configuration, database, database schema, cache, audio engine, the
-authored replies, the meaning model, backups, and whether the bot itself is running:
+## Example
+
+Run the self-healing health doctor from a dev checkout or a deployed server:
 
 ```sh
-dotnet run --project src/Sonarr.Iris -- health     # on a development machine
-sonarr health                                      # on a server, where it is installed
+dotnet run --project src/Sonarr.Iris -- health     # development machine
+sonarr health                                      # server install
+sonarr health --check                              # read-only canary mode for cron
 ```
 
-Most tools like this tell you something is wrong and leave. This one tries to fix it: it
-starts a container that has stopped, applies a database update the code is waiting on,
-downloads a model that went missing, takes a fresh backup, reclaims disk space. Each line
-reports what was broken, what was attempted, and whether it worked. When it genuinely cannot
-help, it says what is broken, what it tried, and what you should do about it.
+Panacea starts stopped containers, applies pending migrations, fetches a missing or truncated embedding model, takes a fresh verified backup dump, reclaims Docker build cache, and starts a stopped service—while deliberately refusing to:
 
-Four things it refuses to do, on purpose:
+- **Rewrite authored persona files** (a persona error is a human authoring bug).
+- **Restart a crashlooping service** (it points at the journal instead of masking the crash).
+- **Delete backups or logs to free disk** (it only clears rebuildable caches).
+- **Guess a rejected password or credential.**
 
-- **Rewrite the authored replies.** A mistake in those files is a human's writing error, and
-  a machine editing the bot's personality to make an error go away is worse than the error.
-- **Restart a service that keeps crashing.** Restarting a service that is *stopped* is
-  helpful; restarting one that starts and immediately dies just hides the reason it died.
-  The report points at the log instead.
-- **Delete a backup or a log to free up space.** It clears rebuildable caches only. Deleting
-  a backup to free disk would destroy the exact thing you came to protect.
-- **Guess a password.** A rejected credential is reported, never worked around.
+Common operator commands:
 
-Add `--check` to make it examine and report without changing anything, which is what you want
-from an automated monitor.
+```sh
+# List servers in the database
+sonarr guilds
+
+# Toggle a feature globally or set a per-server config key
+sonarr set sleep false
+sonarr set xp_multiplier 2 --guild 123456789012345678
+sonarr get --guild 123456789012345678
+
+# Inspect one person's recorded facts and episodes (one-shot, pipe-friendly)
+sonarr chat -u someuser --days 14 --no-follow
+
+# Validate persona YAML files before restarting the bot
+sonarr persona
+```
+
+## Compatibility and advanced use
+
+### Operator CLI reference (`sonarr` / `Sonarr.Iris`)
+
+`sonarr` talks directly to PostgreSQL, Redis, and local files—never to Discord—so it works even while the bot is stopped. On a development machine, prefix commands with `dotnet run --project src/Sonarr.Iris --`.
+
+Global usage: `sonarr help [VERB]`, `-h` / `--help`, `version` / `--version`, and common flag `--guild ID` (defaults to `SONARR_GUILD` in `.env`, or `0` for global). Exit codes: `0` success, `1` runtime failure, `2` invalid command line.
+
+| Command | Flags & defaults | What it does |
+| --- | --- | --- |
+| `sonarr stats` | `--guild ID`, `--days N` (default `30`, max `400`) | Stored command usage, hourly activity series, and new-member growth. |
+| `sonarr chat` | `-u`/`--user NAME` (handle or ID), `--guild ID`, `--days N` (`7`), `--limit N` (`50`), `--follow` (default) / `--no-follow`, `--interval N` (`3`s) | Shows one person's registers, tier, stored facts, and recorded episodes. |
+| `sonarr set KEY VALUE` | `--guild ID` (`0` = global for feature toggles; required for config keys) | Sets feature toggles (`sleep`, `midday`, `lunch`, etc.) or per-server config keys. |
+| `sonarr get [KEY]` | `--guild ID` | Prints all toggles/config keys with their source (server, global, default), or one key (exits `1` if unset). |
+| `sonarr guilds` | *(none)* | Lists every server in `core.guild` with ID, name, join date, and member count. |
+| `sonarr logs` | `--lines N` (`50`), `--errors` (warning+ scan with stacks), `--follow` (2s poll), `--dir PATH` (default `./logs`, then binary dir) | Reads the bot's rolling log files on disk. |
+| `sonarr episodes` | `--guild ID`, `--days N` (`7`), `--limit N` (`50`) | Prints the bot's recent authored replies across a server, oldest first. |
+| `sonarr persona` | `--dir PATH` (default `PERSONA_PATH`, then `persona/`) | Runs the bot's exact persona validator (warnings pass; errors exit `1`). |
+| `sonarr backups` | `--verify` (shape-check all dumps), `--dir PATH` (default `BACKUP_PATH`, else `/root/backups/sonarr`) | Inspects nightly dumps, retention pruning, and restorability (exits `1` if missing, corrupt, or >2 days old). |
+| `sonarr health` | `--check` (examine only, no remediation) | Runs Panacea's 10-check self-healing doctor across infrastructure, persona, model, backups, and service. |
+
+### Architecture & repository layout
+
+```text
+src/Sonarr.Domain          Core domain vocabulary (users, cases, episodes)
+src/Sonarr.Elaine          Chat engine — pure C# stdlib logic, no Discord/DB/network
+src/Sonarr.Application     Feature logic and use cases
+src/Sonarr.Infrastructure  PostgreSQL/pgvector, Redis, embedding model, Lavalink audio
+src/Sonarr.Bot             Discord gateway host, slash commands, and background jobs
+src/Sonarr.Iris            Operator CLI (`sonarr`) and shared logging
+src/Sonarr.Migrator        One-off importer for legacy bot data
+persona/                   Human-authored reply pools (YAML)
+tests/                     1,340 automated tests (Application, Elaine, Iris)
+deploy/                    Server setup (`install-host.sh`, `deploy.sh`, `docker-compose.yml`, `sonarr.service`, `RESTORE.md`)
+scripts/                   Helper scripts (`fetch-model.sh`, `extract-chat-turns.py`, `lavalink-playback-probe.py`)
+```
+
+Architecture tests enforce one-way layer dependencies (Discord calls Application, never the reverse) and keep `Sonarr.Elaine` strictly dependency-free with warnings-as-errors enabled so the entire personality suite runs in a couple of seconds without external services.
+
+**Note on internal names:** Users only ever see **Sonarr**. Internally, **Elaine** is the chat engine, **Iris** is the operator CLI and logging layer, and **Panacea** is the health doctor behind `sonarr health`.
+
+## Keep the next update rolling
+
+If `Sonarr` inspired your own bot architecture or you want to help keep the next update rolling, you can support the project here:
+
+[https://paypal.me/HauLTCE](https://paypal.me/HauLTCE)
+
+## License
+
+Recommended GitHub license: **[MIT License](LICENSE)** — free to use, modify, and integrate in personal or community projects.
